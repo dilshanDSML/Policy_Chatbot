@@ -6,6 +6,7 @@ from uuid import UUID
 
 from sqlalchemy import func, select
 
+from app.config import CHUNK_OVERLAP, CHUNK_SIZE, MIN_SECTION_CHARS
 from app.db.models import Chunk, PolicyDocument
 from app.db.session import SessionLocal
 from app.ingestion.chunker import chunk_sections
@@ -22,9 +23,23 @@ def get_file_hash(file_path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
+def get_pipeline_fingerprint():
+    # Fingerprint of HOW documents are read and cut: the three cutting settings
+    # and the code of the parser and the chunker. If any of these change, the
+    # stored chunks are outdated even when the uploaded file is exactly the same.
+    settings = f"{CHUNK_SIZE}|{CHUNK_OVERLAP}|{MIN_SECTION_CHARS}"
+    code = b"".join(
+        (Path(__file__).parent / name).read_bytes()
+        for name in ("parser.py", "chunker.py")
+    )
+    return hashlib.sha256(settings.encode("utf-8") + code).hexdigest()
+
+
 async def sync_document(document_id: UUID, file_path: str):
     file_path = Path(file_path)
-    current_file_hash = get_file_hash(file_path)
+    current_file_hash = hashlib.sha256(
+        (get_file_hash(file_path) + get_pipeline_fingerprint()).encode("utf-8")
+    ).hexdigest()
 
     async with SessionLocal() as session:
         document = await session.get(PolicyDocument, document_id)

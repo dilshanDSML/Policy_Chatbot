@@ -1,7 +1,14 @@
 .env
+.env.*
+!.env.example
 .venv/
 venv/
 __pycache__/
 *.py[cod]
-eval/results/
+.deepeval/
+.pytest_cache/
+.vscode/
+*.log
+eval/results/*
+!eval/results/final/
 data/
