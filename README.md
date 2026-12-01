@@ -103,7 +103,7 @@ flowchart LR
 ### 4. Accounts and security
 
 - Login with JWT tokens. Passwords are hashed with PBKDF2-SHA256 (310,000 iterations).
-- Public registration creates **employee** accounts only. The admin account is created separately with `app/seed_admin.py`.
+- Public registration creates **employee** accounts only. An admin is made by changing one account's role in the database (see [Getting started](#getting-started)).
 - Admin endpoints (documents, escalations) are protected by an admin-only check.
 - Secrets live in environment variables. `.env` is never committed; use `.env.example` as the template.
 
@@ -128,13 +128,15 @@ app/
   api/            admin.py (documents, escalations), auth.py (login, register)
   ingestion/      parser.py, chunker.py, indexer.py
   config.py       settings and defaults
-  seed_admin.py   creates the first admin account
+migrations/       Alembic migrations that create the database tables
 eval/
   dataset.json        the 50 test questions
   run_deepeval.py     runs the evaluation
   groq_judge.py       the judge model used by DeepEval
   results/            saved reports
 frontend/         chat and admin pages
+tests/
+alembic.ini
 Dockerfile
 docker-compose.yml
 .env.example
@@ -142,7 +144,7 @@ docker-compose.yml
 
 ## Getting started
 
-You need Docker Desktop and a free [Groq API key](https://console.groq.com/).
+You need Docker Desktop, Python 3.11 or later, and a free [Groq API key](https://console.groq.com/).
 
 1. **Clone and configure**
    ```bash
@@ -158,12 +160,27 @@ You need Docker Desktop and a free [Groq API key](https://console.groq.com/).
    ```
    This starts three containers: the API, PostgreSQL (with pgvector) and Redis. Open http://localhost:8000. Interactive API docs are at http://localhost:8000/docs.
 
-3. **Create the admin account**
+3. **Create the database tables (once).** The tables come from Alembic migrations, which run from your computer against the Docker database on port 5433. Create a virtual environment, install the project requirements, then run:
+
+   PowerShell:
+   ```powershell
+   $env:DATABASE_URL = 'postgresql+psycopg://policybot:policybot@localhost:5433/policybot'
+   alembic upgrade head
+   ```
+   macOS or Linux:
    ```bash
-   docker compose exec api python -m app.seed_admin
+   DATABASE_URL='postgresql+psycopg://policybot:policybot@localhost:5433/policybot' alembic upgrade head
    ```
 
-4. **Upload policies.** Log in as admin and upload the PDF or DOCX policy files from the admin page, then ask a question in the chat.
+4. **Register an account.** Open the app and create an employee account with a password of at least 12 characters. Any email that looks valid works, because no verification email is sent.
+
+5. **Make that account an admin.** Registration only creates employees, so change the role of your account in the database:
+   ```bash
+   docker compose exec postgres psql -U policybot -d policybot -c "UPDATE users SET role = 'admin' WHERE email = 'you@example.com';"
+   ```
+   Replace `you@example.com` with the email you registered, then log in again.
+
+6. **Upload policies.** Log in as the admin, upload the PDF or DOCX policy files from the admin page, then ask a question in the chat.
 
 After changing any code, run the `docker compose up --build -d api` command again. The code is copied into the image, so a rebuild is needed.
 
@@ -251,10 +268,21 @@ Progress is saved after every question, so a run that stops on a Groq limit cont
 
 The live demo runs on free tiers:
 
-- **Render:** the app, built from the Dockerfile, plus a Redis (Key Value) instance
+- **Render:** the app, built from the Dockerfile as a Docker web service, plus a Redis (Key Value) instance
 - **Neon:** PostgreSQL with the `vector` extension turned on
 
-The app reads everything from environment variables, so moving to another host only means changing `DATABASE_URL` and `REDIS_URL`.
+The app reads everything from environment variables (see the table above), so moving to another host only means changing `DATABASE_URL` and `REDIS_URL`.
+
+Setup steps used for the demo:
+
+1. **Neon:** create a project, then run `CREATE EXTENSION IF NOT EXISTS vector;` in the SQL Editor. Copy the connection string and change its start from `postgresql://` to `postgresql+psycopg://`.
+2. **Render:** create a Key Value instance (free plan, same region as the app), then a Docker web service from this repository. Set `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `GROQ_API_KEY`, `ANSWER_MODEL`, `SMALL_MODEL` and `LANGSMITH_TRACING=false`.
+3. **Create the tables once** by running the migration from your computer against Neon:
+   ```powershell
+   $env:DATABASE_URL = '<your Neon connection string>'
+   alembic upgrade head
+   ```
+4. **Create the admin:** register an account on the live site, then run the `UPDATE users SET role = 'admin' ...` statement from step 5 above in the Neon SQL Editor.
 
 ## Limitations
 
